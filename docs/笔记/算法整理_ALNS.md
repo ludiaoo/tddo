@@ -163,24 +163,82 @@ for route in truck_routes:
 
 ## 4. 四个破坏算子（`src/operators.py`）
 
-共同铁律：**一旦选中某架次的起飞点、回收点或服务客户，整段 sortie 一起移除**。`remove_customers` 还会兜底捡回被位置冲突静默丢弃的客户，避免“删 8 个、丢 17 个”。
+共同入口与铁律：
 
-| 注册名 | 做法 | 目的 |
-|---|---|---|
-| `random` | 随机选 `k=round(ratio·n)` 个客户 | 多样化 |
-| `worst` | 估算“删掉能省多少”，降序取前 k 个 | 剔除高成本节点 |
-| `related` | 随机种子点，按欧氏距离取最近 k 个 | 成片重建 |
-| `shuffle` | 打乱一条卡车路线内部顺序，锚点失效的架次整段移除 | 扰动路线形态与锚点 |
+- 四个函数签名都是 `(inst, sol, rng, ratio)`，返回的 `Removal(sol, removed)` 里 `removed` 是**实际被移除的客户集合**，不只是最初点名的 k 个。
+- 先用 `served_map(sol)` 收集所有在服务的客户（卡车点和无人机点都算），`k = max(1, round(ratio·n))`，且 `k ≤ n`。主循环默认 `ratio ~ U(0.10, 0.40)`。
+- **整段移除**：一旦选中某架次的服务客户，或选中其起飞/回收锚点所在节点，该 sortie 服务的全部客户都进入待修复集。`remove_customers` 还会把 `route_from_specs` 因位置冲突静默丢弃的客户兜底捡回，避免“删 8 个、丢 17 个”。
 
-### 4.1 `worst` 的节省额代理
+| 注册名 | 函数 | 选择规则 | 主要作用 |
+|---|---|---|---|
+| `random` | `destroy_random` | 无偏好均匀抽样 | 多样化、跳出局部最优 |
+| `worst` | `destroy_worst` | 按“移除节省额”降序 | 剔除高成本节点 |
+| `related` | `destroy_related` | 随机种子点的近邻 | 成片移除、改变绕行结构 |
+| `shuffle` | `destroy_truck_shuffle` | 打乱一条卡车路线内部顺序 | 扰动路线形态与锚点 |
 
-- 卡车客户：`d(a,c)+d(c,b)−d(a,b)`，用卡车距离矩阵。
-- 无人机客户：把 sortie 的飞行序列拼成 `[p]+customers+[q]`，算删除前后欧氏折线长度差。
-- `WORST_WINDOW=1.0` 时严格取前 k；大于 1 时在 `k×窗口` 内随机抽 k，换取多样性。
+### 4.1 `random`：均匀随机移除
 
-### 4.2 `related` 的禁飞区折扣
+```text
+custs ← sorted(served_map(sol))
+k     ← max(1, round(ratio * |custs|))
+picked ← rng.choice(custs, size=min(k, |custs|), replace=False)
+new_sol, removed ← remove_customers(sol, picked)
+```
 
-排序键默认是欧氏距离；若客户落在任一禁飞区 `2r` 内，距离乘 `NFZ_DISCOUNT=0.6`，让共享绕行约束的客户排到近邻前面、成片移除。`NFZ_DISCOUNT=1.0` 退化为纯距离；本项目默认值即历史行为。
+不计算任何代价或相似度；`removed` 可能大于 k，因为锚点失效会连带整段架次。
+
+### 4.2 `worst`：按移除节省额贪心
+
+节省额 `_saving_if_removed(inst, sol, c)`：
+
+- 卡车客户：设前驱 `a`、后继 `b`，用卡车距离矩阵计算
+  `saving = d(a,c) + d(c,b) − d(a,b)`（`base.truck_dist_m`，静态口径，不做时变查表）。
+- 无人机客户：找到所在架次，拼成飞行序列 `[p] + customers + [q]`，其中 `p/q` 是卡车锚点节点；计算删除 `c` 前后的欧氏折线长度差。
+- 两者都是粗排代理，不是真实 Δcost；真实成本只在修复后的完整 `evaluate` 里算。
+
+选择规则：
+
+```text
+sav   ← [(c, saving(c)) for c in custs]，按 saving 降序
+win   ← min(n, max(k, round(k * WORST_WINDOW)))
+若 win == k：取 sav[:k]                         # 默认 WORST_WINDOW=1.0
+否则：        在 sav[:win] 中随机抽 k 个（不重复）
+```
+
+`WORST_WINDOW > 1` 用来牺牲一点贪心换多样性；默认值 1.0 严格取前 k，保持与历史结果逐位一致。
+
+### 4.3 `related`：空间近邻成片移除
+
+```text
+seed  ← rng.choice(custs)
+score(c) ← 欧氏距离(c, seed)
+           × (NFZ_DISCOUNT  若 c 落在任一禁飞区的 2r 内)
+           × 1.0           否则
+picked ← score 最小的 k 个客户
+```
+
+默认 `NFZ_DISCOUNT = 0.6`：禁飞区 `2r` 内的客户共享同一条绕行约束，逐个改效果差，压低距离权重让它们排在近邻前面、成片移除。设为 `1.0` 时退化为纯欧氏距离；本项目默认值即历史行为。
+
+### 4.4 `shuffle`：打乱一条卡车路线
+
+```text
+cand ← [i for i, r in enumerate(sol.routes) if len(r.nodes) >= 4]
+idx  ← rng.choice(cand)                        # 只动一条路线
+perm ← rng.permutation(r.nodes[1:-1])           # 仓库固定在首尾
+new_nodes ← [DEPOT] + perm + [DEPOT]
+pos ← {节点: 新下标}
+对每个 sortie (p, q, cust)：
+    保留 iff p ∈ pos 且 q ∈ pos 且 pos[q] − pos[p] == len(cust)+1
+    否则 dropped.extend(cust)
+new_sol ← Solution(other_routes + [重建路线])
+若 dropped 非空：再调用 remove_customers 收集连带掉落
+```
+
+注意：
+
+- 该算子的 `ratio` 参数**未被使用**；扰动强度由被选中路线的内部点数决定。
+- 保留条件是“起降锚点仍在、且新路径上两者之间正好排下该架次的客户数”；否则架次位置语义失效，整段移除。
+- 它改的是同一条路线内部的访问顺序，常能把卡在局部最优的锚点组合重新洗牌。
 
 ---
 
