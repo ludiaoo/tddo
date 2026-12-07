@@ -41,6 +41,12 @@ results/archive/*.png
 TDEVRP去月表化求职轻量包.md
 运筹优化学习路线_实习研究双轨版.html
 
+# 求职材料（简历话术与自评）：仅本地留存，不入库；面试时自行携带或按岗位改写
+docs/求职_项目经历.md
+docs/求职_能力评估.md
+docs/求职_外部基线.md
+docs/求职_业务场景.md
+
 # ML 训练数据体积大（160 MB），用 scripts.collect_candidates 两分钟可复现，不入库
 results/ml/candidates_*.csv.gz
 

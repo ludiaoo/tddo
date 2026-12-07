@@ -203,16 +203,14 @@ Gurobi 求到最优。实验覆盖 16 个算例（10–100 客户）× 10 个随
 | 天河 100 客户 | ALNS 纯卡车优 4.5%，且墙钟约 27 s < OR-Tools 40 s |
 | 全模型 vs 纯卡车（天河 100 客户） | 成本降低 10.7%；西雅图 16%–29% |
 
-复现：`python -m scripts.ortools_baseline`。原始表见 `results/ortools_baseline.csv`，
-口径与面试话术见 [`docs/求职_外部基线.md`](docs/求职_外部基线.md)。
+复现：`python -m scripts.ortools_baseline`。原始表见 `results/ortools_baseline.csv`。
 
 ### 4.6 业务口径换算
 
 把 `set104` 映射为「天河片区一天 100 单冷链补货」（均单 6.7 kg、7 辆车、14 架次），
 按 `configs/config.toml` 的成本系数与显式汇率/排放假设换算：卡车 + 无人机 ¥22.85/单，
 纯卡车 ¥25.60/单，节省 **¥2.74/单（10.7%）**；司机工时占模型成本 81%，
-CO₂ 由 1.88 降至 1.42 kg/单。绝对值仅为量级示例，不构成报价；详见
-[`docs/求职_业务场景.md`](docs/求职_业务场景.md)。
+CO₂ 由 1.88 降至 1.42 kg/单。绝对值仅为量级示例，不构成报价。
 
 ## 5. 安装
 
