@@ -38,7 +38,7 @@ from src.io_tianhe import load_tianhe_base
 
 OUT = PROJECT_ROOT / "results" / "amap_vs_osm.csv"
 
-from src.amap import distance_matrix, wgs84_to_gcj02  # noqa: E402
+from src.amap import _query as query, wgs84_to_gcj02  # noqa: E402
 
 
 def main() -> None:
@@ -75,14 +75,17 @@ def main() -> None:
         for i in range(n):
             if i == j:
                 continue
-            osm = float(base.truck_dist_m[j, i])
+            # amap_d[k, i] 是「起点 i → 终点 j」；OSM 侧必须取同一方向 [i, j]。
+            # 早期版本写成 [j, i]，等于比了相反方向，会把单行线的差异算成误差。
+            osm = float(base.truck_dist_m[i, j])
+            osm_s = float(base.truck_time_s[i, j])
             am = float(amap_d[k, i])
             if osm <= 0 or not np.isfinite(am):
                 continue
             rows.append({
                 "dest": j, "origin": i, "osm_m": osm, "amap_m": am,
-                "osm_s": float(base.truck_time_s[j, i]), "amap_s": float(amap_t[k, i]),
-                "ratio_d": am / osm, "ratio_t": float(amap_t[k, i]) / max(float(base.truck_time_s[j, i]), 1e-9),
+                "osm_s": osm_s, "amap_s": float(amap_t[k, i]),
+                "ratio_d": am / osm, "ratio_t": float(amap_t[k, i]) / max(osm_s, 1e-9),
             })
     df = pd.DataFrame(rows)
     df.to_csv(OUT, index=False)

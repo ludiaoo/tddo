@@ -29,6 +29,7 @@ from .env import mask, require
 import numpy as np
 
 API = "https://restapi.amap.com/v3/distance"
+API_DRIVING = "https://restapi.amap.com/v3/direction/driving"
 
 _A = 6378245.0
 _EE = 0.00669342162296594323
@@ -61,6 +62,19 @@ def wgs84_to_gcj02(lon: float, lat: float) -> tuple[float, float]:
     return lon + dlon, lat + dlat
 
 
+def gcj02_to_wgs84(lon: float, lat: float, iterations: int = 3) -> tuple[float, float]:
+    """GCJ-02 → WGS-84 的近似逆变换（高德返回的是 GCJ-02，OSM 是 WGS-84）。
+
+    用不动点迭代反解 `wgs84_to_gcj02`；3 次迭代在城区误差 <0.1 m，足够做边匹配。
+    """
+    wlon, wlat = float(lon), float(lat)
+    for _ in range(max(1, iterations)):
+        glon, glat = wgs84_to_gcj02(wlon, wlat)
+        wlon -= glon - lon
+        wlat -= glat - lat
+    return wlon, wlat
+
+
 def _query(origins: list[tuple[float, float]], dest: tuple[float, float], key: str,
            retries: int = 3) -> list[tuple[float, float]]:
     o = "|".join(f"{lon:.6f},{lat:.6f}" for lon, lat in origins)
@@ -76,6 +90,45 @@ def _query(origins: list[tuple[float, float]], dest: tuple[float, float], key: s
             if len(res) != len(origins):
                 raise RuntimeError(f"返回 {len(res)} 条，应为 {len(origins)}")
             return [(float(x["distance"]), float(x["duration"])) for x in res]
+        except Exception:
+            if attempt == retries - 1:
+                raise
+            time.sleep(2 * (attempt + 1))
+    raise AssertionError("unreachable")
+
+
+def driving_route(origin: tuple[float, float], destination: tuple[float, float],
+                  key: str | None = None, strategy: int = 0,
+                  retries: int = 3) -> dict:
+    """高德驾车路径规划（当前路况），返回 `route.paths[0]`。
+
+    入参与 `distance_matrix` 一致：**WGS-84** `(lon, lat)`，内部转 GCJ-02 再发请求。
+    漏转会让查询点整体偏约 600 m（实测 2026-12-07：48 个端点平均偏 628 m），
+    返回的 polyline 也就落在别的街上。
+
+    `extensions=all` 才会返回 `steps` 与 `tmcs`（逐段路况）；
+    `duration` 是当前路况下的预计行驶时间，不是自由流时间。
+    """
+    key = key or require("AMAP_KEY", "高德路径规划查询")
+    go = wgs84_to_gcj02(*origin)
+    gd = wgs84_to_gcj02(*destination)
+    o = f"{go[0]:.6f},{go[1]:.6f}"
+    d = f"{gd[0]:.6f},{gd[1]:.6f}"
+    params = {
+        "origin": o, "destination": d, "strategy": int(strategy),
+        "extensions": "all", "key": key, "output": "JSON",
+    }
+    url = f"{API_DRIVING}?" + urllib.parse.urlencode(params)
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                js = json.load(r)
+            if js.get("status") != "1":
+                raise RuntimeError(f"高德 status={js.get('status')} info={js.get('info')}")
+            paths = (js.get("route") or {}).get("paths") or []
+            if not paths:
+                raise RuntimeError(f"高德无路径：{js.get('info')}")
+            return paths[0]
         except Exception:
             if attempt == retries - 1:
                 raise
@@ -105,8 +158,12 @@ def distance_matrix(latlon: list[tuple[float, float]], key: str | None = None,
             idx = others[s:s + 100]
             res = _query([gcj[i] for i in idx], gcj[j], key)
             for i, (dd, tt) in zip(idx, res):
-                dist[j, i] = dd
-                tim[j, i] = tt
+                # 约定：矩阵第 1 维是**起点**、第 2 维是**终点**（与 OSM 侧
+                # `_matrices` 返回的 dist[from][to] 一致）。高德这次查询的方向是
+                # i → j，所以必须写进 [i, j]。写成 [j, i] 会把整张矩阵转置，
+                # 在有单行线的路网上等于解另一个镜像问题。
+                dist[i, j] = dd
+                tim[i, j] = tt
             time.sleep(sleep)
         if verbose:
             print(f"    高德：终点 {j + 1}/{n}")
