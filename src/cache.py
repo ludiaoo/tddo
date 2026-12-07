@@ -40,6 +40,8 @@ class GeometryCache:
 
     __slots__ = (
         "zones", "sig", "xy", "node_zones", "_pairs", "hits", "misses",
+        # 时变交通剖面（B2）：None 时回退到静态 truck_t
+        "traffic",
         # 纯 Python 的扁平数组：numpy 标量索引每次都要建一个 np.float64 对象，
         # 在 80 万次级别的内循环里比 list 慢 3–4 倍。
         "f_list", "g_list", "tw_e", "tw_l", "truck_d", "truck_t",
@@ -53,6 +55,8 @@ class GeometryCache:
             tuple((z.cx, z.cy, z.r, z.t_start, z.t_end) for z in self.zones),
         )
         self.xy = tuple((nd.x, nd.y) for nd in inst.base.nodes)
+        # 时变剖面：只存引用；失效判断在 `of` 里按对象身份比对。
+        self.traffic = getattr(inst, "truck_time_profile", None)
 
         # 节点 → 内含它的禁飞区下标（γ 是静态参数，论文 Table 2 里就是这么定义的）。
         # 用 math.hypot 而非 numpy，保证与 point_in_circle 的浮点结果逐位一致。
@@ -96,7 +100,8 @@ class GeometryCache:
         （剖析里它一度排进前五），属于典型的「为了安全把检查做成瓶颈」。
         """
         cur = getattr(inst, "_geom_cache", None)
-        if cur is not None and cur.zones is inst.nfz:
+        profile = getattr(inst, "truck_time_profile", None)
+        if cur is not None and cur.zones is inst.nfz and cur.traffic is profile:
             return cur
         cache = cls(inst)
         try:
@@ -134,6 +139,12 @@ class GeometryCache:
 
     def straight(self, i: int, j: int) -> float:
         return self._pair(i, j)[0]
+
+    def truck_time(self, i: int, j: int, t: float) -> float:
+        """卡车 i→j 在时刻 t 的行驶时间；无剖面时回退静态矩阵。"""
+        if self.traffic is None:
+            return self.truck_t[i][j]
+        return self.traffic.travel_time(i, j, t)
 
     # ------------------------------------------------------------ 运行时判定
     def service_ok(self, i: int, t: float) -> tuple[bool, tuple[str, ...]]:

@@ -13,9 +13,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import cos, radians, sin, sqrt
-from typing import Sequence
+from typing import TYPE_CHECKING, Sequence
 
 import numpy as np
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .traffic import TruckTimeProfile
 
 # ---- 单位换算常数 ----
 LB_TO_KG = 0.45359237
@@ -191,6 +194,9 @@ class Instance:
     # 禁飞区仍然生效（节点禁飞 γ·δ 照查），但穿越禁飞区的航段**直接不可飞**（不允许绕）。
     # 这是「限制」而不是「放开」——所以该列成本必然 ≥ 完整模型（论文里 Increasing% 为正）。
     allow_detour: bool = True
+    # 可选：时变卡车时间剖面（B2）。None 时回退到 base.truck_time_s 静态矩阵，
+    # 历史结果逐位不变；有剖面时评估器按出发时刻查 τ_ij(t)。
+    truck_time_profile: "TruckTimeProfile | None" = None
 
     # ---- 便捷访问 ----
     @property
@@ -203,6 +209,17 @@ class Instance:
 
     def drone_dist_m(self) -> np.ndarray:
         return self.base.drone_dist_m()
+
+    def truck_time(self, i: int, j: int, t: float) -> float:
+        """卡车 i→j 在时刻 t 出发的行驶时间（秒）。
+
+        没有时变剖面时回退到静态矩阵；有剖面时按时段线性插值。
+        这是评估器/初始解/PSO 共用的一口径入口。
+        """
+        profile = self.truck_time_profile
+        if profile is None:
+            return float(self.base.truck_time_s[i][j])
+        return float(profile.travel_time(i, j, t))
 
     def total_delivery_kg(self) -> float:
         return float(self.f.sum())

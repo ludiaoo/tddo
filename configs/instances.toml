@@ -134,6 +134,7 @@ city = "tianhe"
 depot = "center"
 source = "tianhe"
 base = "set01"
+traffic_profile = ""  # B2 可选：填 data/tianhe/traffic_set01.json 启用时变交通；空=静态
 problems = ["20170608T121651164057"]
 
 [[sets]]

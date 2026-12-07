@@ -185,7 +185,8 @@ def _simulate_route(inst: Instance, route: Route, fast: bool = False) -> RouteEv
 
         # --- 前往下一节点 ---
         j = nodes[pos + 1]
-        d_truck, t_truck_leg = g.truck_d[i][j], g.truck_t[i][j]
+        d_truck = g.truck_d[i][j]
+        t_truck_leg = g.truck_time(i, j, t)
         ev.truck_distance += d_truck
         t_no_wait = t + t_truck_leg
 

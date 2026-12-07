@@ -29,9 +29,13 @@ def _arrival(t: float, travel: float, e: float) -> float:
     return max(t + travel, e)
 
 
+def _truck_time(inst: Instance, i: int, j: int, t: float) -> float:
+    """卡车 i→j 在时刻 t 出发的行驶时间；有 B2 剖面时按时段查表。"""
+    return float(inst.truck_time(i, j, t))
+
+
 def slack_first_routes(inst: Instance, max_routes: int) -> list[list[int]]:
     """阶段一：松弛优先构造卡车路径，返回节点序列列表（含首尾仓库）。"""
-    base = inst.base
     unserved = set(inst.customers)
     routes: list[list[int]] = []
 
@@ -43,7 +47,7 @@ def slack_first_routes(inst: Instance, max_routes: int) -> list[list[int]]:
         while unserved:
             best = None
             for c in unserved:
-                travel = float(base.truck_time_s[route[-1], c])
+                travel = _truck_time(inst, route[-1], c, t)
                 arr = _arrival(t, travel, inst.tw[c - 1].e)
                 if arr > inst.tw[c - 1].l + 1e-6:
                     continue                       # 迟到，不可行
@@ -108,7 +112,7 @@ def assign_sorties(inst: Instance, route: Route) -> Route:
         cand: list[tuple[float, int, int]] = []
         for pos in range(1, len(nodes) - 1):
             c = nodes[pos]
-            arr = _arrival(t, float(inst.base.truck_time_s[nodes[pos - 1], c]), inst.tw[c - 1].e)
+            arr = _arrival(t, _truck_time(inst, nodes[pos - 1], c, t), inst.tw[c - 1].e)
             cand.append((inst.tw[c - 1].l - arr, pos, c))
             t = arr + inst.params.service_time
         cand.sort()
@@ -185,14 +189,13 @@ def ordered_routes(inst: Instance, order, max_routes: int) -> list[list[int]] | 
 
     返回 None 表示该顺序无法构造出可行解（某个客户单独一条路线也放不进去）。
     """
-    base = inst.base
     routes: list[list[int]] = []
     route = [DEPOT]
     t = 0.0
     f_total = 0.0
 
     for c in order:
-        travel = float(base.truck_time_s[route[-1], c])
+        travel = _truck_time(inst, route[-1], c, t)
         arr = _arrival(t, travel, inst.tw[c - 1].e)
         fits = (
             arr <= inst.tw[c - 1].l + 1e-6
@@ -204,7 +207,7 @@ def ordered_routes(inst: Instance, order, max_routes: int) -> list[list[int]] | 
             route = [DEPOT]
             t = 0.0
             f_total = 0.0
-            arr = _arrival(0.0, float(base.truck_time_s[DEPOT, c]), inst.tw[c - 1].e)
+            arr = _arrival(0.0, _truck_time(inst, DEPOT, c, 0.0), inst.tw[c - 1].e)
             if arr > inst.tw[c - 1].l + 1e-6 or float(inst.f[c]) > inst.params.truck_capacity:
                 return None                     # 单独一条路线也放不进去
         route.append(int(c))

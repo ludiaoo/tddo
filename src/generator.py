@@ -209,6 +209,16 @@ def build_instance(set_cfg: dict, cfg: dict, base=None) -> Instance:
         int(fs["max_trucks"]),
     )
 
+    profile = None
+    profile_path = set_cfg.get("traffic_profile")
+    if profile_path:
+        from .traffic import TruckTimeProfile
+
+        p = Path(str(profile_path))
+        if not p.is_absolute():
+            p = PROJECT_ROOT / p
+        profile = TruckTimeProfile.load(p)
+
     inst = Instance(
         set_id=int(set_cfg["id"]),
         base=base,
@@ -219,6 +229,7 @@ def build_instance(set_cfg: dict, cfg: dict, base=None) -> Instance:
         n_trucks=n_trucks,
         params=params,
         seed=seed,
+        truck_time_profile=profile,
     )
 
     # 车队规模不能只看容量：时间窗可能逼出更多路线。

@@ -70,6 +70,11 @@ def solve_milp(
     """求解简化 MILP。`inst.nfz` 必须为空（禁飞区不在本模型内）。"""
     if inst.nfz:
         raise ValueError("MILP 版本不建模禁飞区，请先用 disable_nfz(inst)")
+    if getattr(inst, "truck_time_profile", None) is not None:
+        raise ValueError(
+            "MILP 版本不建模时变交通；请用无 truck_time_profile 的实例求解，"
+            "或显式置 None 后再调用（否则会静默求解静态替代模型）"
+        )
 
     p = inst.params
     base = inst.base

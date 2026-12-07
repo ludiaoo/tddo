@@ -57,6 +57,11 @@ def solve_milp_hs(
     """求解「到达/出发拆分」的 MILP。`inst.nfz` 必须为空（与原模型同口径）。"""
     if inst.nfz:
         raise ValueError("本模型不建模禁飞区，请先用 disable_nfz(inst)")
+    if getattr(inst, "truck_time_profile", None) is not None:
+        raise ValueError(
+            "本模型不建模时变交通；请用无 truck_time_profile 的实例求解，"
+            "或显式置 None 后再调用"
+        )
 
     p = inst.params
     base = inst.base
