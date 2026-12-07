@@ -47,6 +47,8 @@ DOCS = ["README.md", "LICENSE", "CITATION.cff", ".github/workflows/ci.yml",
         "docs/设计笔记/W1_换电模型设计.md",
         "docs/设计笔记/M9.23_天河真实路网算例.md",
         "docs/设计笔记/M9.24_天河重跑.md",
+        "docs/设计笔记/高德瞬时矩阵_换电与多机验证.md",
+        "docs/设计笔记/时变交通_B2实现.md",
         "docs/论文_大纲.md", "docs/论文_正文_引言.md",
         "docs/web/tddo_map_set112.html"]
 

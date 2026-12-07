@@ -46,6 +46,7 @@ docs/求职_项目经历.md
 docs/求职_能力评估.md
 docs/求职_外部基线.md
 docs/求职_业务场景.md
+docs/项目简介.md
 
 # ML 训练数据体积大（160 MB），用 scripts.collect_candidates 两分钟可复现，不入库
 results/ml/candidates_*.csv.gz
