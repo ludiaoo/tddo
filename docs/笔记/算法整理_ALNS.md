@@ -242,32 +242,99 @@ new_sol ← Solution(other_routes + [重建路线])
 
 ---
 
-## 5. 四个修复算子
+## 5. 四个修复算子（`src/operators.py`）
 
-所有修复都从 `rem.removed` 逐个插回；候选先做粗排，只对少数候选做完整 `evaluate`。失败返回 `None`，主循环记为 rejected。
+共同约定：输入是破坏返回的 `Removal.sol` 与 `rem.removed`，输出是**可行且结构完整**的 `Solution`；任一步找不到候选就返回 `None`，主循环记为 rejected。`truck / drone / equal` 共用 `_apply_repair` 驱动，`random` 单独实现。
 
-### 5.1 候选生成
+### 5.1 候选生成：卡车通道 `_truck_candidates`
 
-| 通道 | 候选 |
-|---|---|
-| 卡车 | 每条路线的每个插入间隙；按距离增量粗排取 `TOP_K=6` 做完整评估；车队未满时加 `[depot,c,depot]` 新路线 |
-| 无人机：并入 | 已有架次的客户序列中任一位置 |
-| 无人机：新建 | 卡车路径上的锚点对 `(p,q)`；默认只取相邻节点，即 `SORTIE_SPAN=1` |
+```text
+for 每条路线 r:
+    before ← _route_eval(inst, r)                    # 不可行则跳过
+    for 每个插入间隙 k in [0, len(r.nodes)-2]:
+        coarse ← d(a,c) + d(c,b) − d(a,b)            # a=r.nodes[k], b=r.nodes[k+1]
+    按 coarse 升序取前 TOP_K=6 个间隙:
+        trial ← route_from_specs(r.truck, 插入 c 后的 nodes, specs)
+        若 _keeps_all(r, trial, c) 且完整评估可行:
+            记录 (真实 Δcost = cost(trial) − before_cost, 新 Solution)
+若车队未满: 追加 [DEPOT, c, DEPOT] 新路线候选
+所有候选按真实 Δcost 升序返回
+```
 
-`SORTIE_SPAN>1` 允许跨多段卡车路段起飞/回收，使多机真正可能并行在飞；默认 1 保持历史口径。`DRONE_TOPK>0` 会给无人机候选加全局粗排 + 每路线保底候选；ML `screen` 模式额外用 LightGBM 预筛，默认关闭。
+粗排用卡车距离矩阵，只用来决定“试哪 6 个位置”；最终排序用完整 `evaluate` 的真实成本增量，两者不可混同。
 
-`_keeps_all` 是硬检查：新客户必须在解里，原有客户不能被位置冲突弄丢。
+### 5.2 候选生成：无人机通道 `_drone_candidates`
 
-### 5.2 四个注册名
+默认 `off` 模式对每个候选都完整评估，与历史行为逐位一致：
 
-| 注册名 | 做法 |
-|---|---|
-| `random` | 打乱待插客户顺序；每个客户从卡车+无人机候选里随机选一个 |
-| `truck` | 先全走卡车通道（最小增量），再做一次“卡车客户 → 同车架次”的二次转换；转换只在成本严格下降时接受 |
-| `drone` | 优先无人机候选；若没有无人机候选，退回卡车+无人机合并池 |
-| `equal` | 卡车与无人机候选合并后取增量最小者 |
+1. **并入已有架次**：对每个 `(p, q, cust)`，在 `cust` 的 `0 … len(cust)` 个位置插入 `c`。
+2. **新建架次**：由 `_anchor_pairs` 枚举卡车路径上的 `(p, q)`，仓库节点排除，已有锚点对跳过；默认 `SORTIE_SPAN=1`，即只允许相邻两点起飞/回收。
 
-### 5.3 性能细节
+每个 trial 都要过 `_keeps_all` 和完整 `evaluate`，最后按真实 Δcost 升序返回。`SORTIE_SPAN>1` 允许跨多段卡车路段，使两架无人机真正可能并行在飞；默认 1 保持历史口径。
+
+两条可选预筛路径：
+
+- `DRONE_TOPK>0` 且 `off`：构造 trial 前先用直线距离增量粗排，取全局前 K 名 + **每条路线各自的第一名**作为安全网，避免候选全落在同一条路线。
+- ML `screen`：客户数 ≥ `ML_SCREEN_MIN_N`（默认 100）时用 LightGBM 打可行性/成本分，取前 `ML_SCREEN_TOP_M`（默认 5）+ 5% 随机兜底；模型缺失自动退回全量。`collect` 模式仍全量评估，只额外记录特征与标签。
+
+`_keeps_all` 是硬检查：新客户必须在解里，且原路线服务的客户一个都不能少。它堵住 `route_from_specs` 在锚点位置冲突时静默丢弃整段架次的问题。
+
+### 5.3 公共驱动 `_apply_repair`
+
+```text
+order ← rem.removed                       # 按破坏返回顺序，不重排、不按成本排序
+cur ← rem.sol
+for c in order:
+    truck ← _truck_candidates(inst, cur, c)
+    drone ← _drone_candidates(inst, cur, c, rng)
+    pool ← {"truck": truck,
+            "drone": drone,
+            "any":   truck + drone}[prefer]
+    若 pool 为空: pool ← truck + drone
+    若仍为空: return None
+    cur ← (min(pool) if prefer == "any" else pool[0])[1]
+return cur
+```
+
+`truck` / `drone` 两个通道内部都已按 Δcost 升序，所以 `pool[0]` 就是最小增量；`any` 合并后需要重新取最小值。
+
+### 5.4 四个注册名逐一说明
+
+| 注册名 | 函数 | 做法 |
+|---|---|---|
+| `random` | `repair_random` | 打乱待插顺序；每个客户从**合并池**里随机抽一个方案，不取最小 |
+| `truck` | `repair_truck_first` | 先走卡车最小增量；全部插回后再做“卡车客户 → 同车无人机架次”的二次转换 |
+| `drone` | `repair_drone_first` | 优先无人机最小增量；无人机池为空才退回合并池 |
+| `equal` | `repair_equal` | 卡车与无人机候选合并，直接取全局最小 Δcost |
+
+`random` 不调用 `_apply_repair`：
+
+```text
+order ← shuffle(rem.removed)
+for c in order:
+    pool ← _truck_candidates + _drone_candidates
+    if 空: return None
+    cur ← pool[rng.integers(len(pool))][1]
+```
+
+它**不按成本选**，因此能主动接受较差插入，是四个修复算子中唯一的随机通道。
+
+`truck` 的二次转换是在 `_apply_repair(prefer="truck")` 之后加的内嵌局部搜索：
+
+```text
+while 仍有改进:
+  for 每条路线 r:
+    for 每个非首尾卡车客户 c:
+       p, q ← c 在 r.nodes 上的前驱、后继
+       跳过 p/q 为仓库、或同 (p,q) 已有架次的情况
+       trial ← 删除 c + 新建架次 (p, q, (c,))
+       要求 _keeps_all、完整评估可行、且 strict cost < before_cost
+       接受后跳出，重新扫描
+```
+
+只有**严格降本**才接受；`allow_drones=False` 时整段转换直接跳过。它使纯卡车修复也能自发产生无人机架次，属于修复算子内部的局部改进，而不是主循环里的独立局部搜索。
+
+### 5.5 性能细节
 
 - `_route_eval` 用 `_simulate_route(..., fast=True)`：遇首个违约立即返回，不构造 `EvalResult`。
 - 按路线签名做记忆化，上限 12 万条；未改动的路线不重复评估。
